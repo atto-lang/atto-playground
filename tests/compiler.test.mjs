@@ -3,8 +3,9 @@ import assert from 'node:assert/strict';
 import { readFile, readdir } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { createCompiler, verifyCompilerBytes, COMPILER_ABI } from '../src/compiler.js';
+import { EXAMPLES, PREVIEW_EXAMPLES } from '../src/example-catalog.js';
 import { COMPILER_SHA256, COMPILER_BYTES } from '../src/compiler-pin.js';
-import { guestImports, describePanic, appendCapped, STDOUT_LIMIT } from '../src/guest.js';
+import { guestImports, describePanic, appendCapped, actorNames, STDOUT_LIMIT } from '../src/guest.js';
 
 const compilerBytes = await readFile(new URL('../public/atto_compiler.wasm', import.meta.url));
 const receipt = JSON.parse(await readFile(new URL('../public/atto_compiler.receipt.json', import.meta.url), 'utf8'));
@@ -30,25 +31,13 @@ async function run(source) {
 }
 const main = body => `pub fnc main(): int {\n${body}\n}`;
 
-test('new Rust compiler class heap failure is labelled without changing guest capabilities', () => {
-  const mock = code => ({ exports: { panic_code: { value: code } } });
-  assert.equal(describePanic(mock(3), new Error('unreachable')),
-    'E_PANIC: class heap exhausted (64 KiB guest limit)');
-  assert.equal(describePanic(mock(1), new Error('unreachable')),
-    'E_PANIC: integer overflow');
-  assert.equal(describePanic(mock(0), new Error('opaque trap')),
-    'E_RUNTIME: opaque trap');
-  const original = new WebAssembly.Module(compilerBytes);
-  assert.deepEqual(WebAssembly.Module.imports(original), []);
-});
-
 test('vendored compiler matches its provenance receipt', () => {
   assert.equal(createHash('sha256').update(compilerBytes).digest('hex'), receipt.compiler_sha256);
   assert.equal(compilerBytes.length, receipt.compiler_bytes);
   assert.equal(receipt.source_repository, 'atto-lang/atto-source.rs');
   assert.match(receipt.source_head, /^[0-9a-f]{40}$/);
   assert.equal(receipt.compiler_abi, COMPILER_ABI);
-  assert.equal(receipt.guest_abi, 'atto.browser.guest.v1');
+  assert.equal(receipt.guest_abi, 'atto.browser.guest.v2');
 });
 
 test('compiler itself is WebAssembly with no host imports', async () => {
@@ -63,8 +52,11 @@ test('real Atto source to Wasm to execution yields 42', async () => {
 
 test('every bundled example compiles and behaves as documented', async () => {
   const dir = new URL('../examples/', import.meta.url);
-  const names = (await readdir(dir)).filter(n => n.endsWith('.atto')).sort();
-  assert.deepEqual(names, ['conditions.atto', 'error.atto', 'fib.atto', 'hello.atto', 'overflow.atto', 'primes.atto']);
+  const rootNames = (await readdir(dir)).filter(n => n.endsWith('.atto'));
+  const previewNames = (await readdir(new URL('preview/', dir)))
+    .filter(n => n.endsWith('.atto')).map(n => 'preview/' + n);
+  const names = [...rootNames, ...previewNames].sort();
+  assert.deepEqual(names, EXAMPLES.map(id => id + '.atto').sort());
   const src = n => readFile(new URL(n, dir), 'utf8');
   let r = await run(await src('hello.atto'));
   assert.deepEqual([r.value, r.stdout], [42n, 'Hello from WebAssembly!\n42\n']);
@@ -78,6 +70,20 @@ test('every bundled example compiles and behaves as documented', async () => {
   assert.equal(r.ok, false);
   assert.equal(r.message, 'E_PANIC: integer overflow');
   assert.ok(r.stdout.endsWith('4611686018427387904\n'), 'output up to the panic is kept');
+  r = await run(await src('classes.atto'));
+  assert.deepEqual([r.value, r.stdout], [42n, 'Account{id=7, balance=100}\n125\n']);
+  r = await run(await src('enums.atto'));
+  assert.deepEqual([r.value, r.stdout], [7n, 'green after 7 changes\n']);
+  // expected output is what the Java reference prints for the same file
+  r = await run(await src('floats.atto'));
+  assert.deepEqual([r.value, r.stdout], [18n, '12.566370614359172\n3.5\n0.30000000000000004\n1.0E7\nInfinity\n1477.8918800354004\n']);
+  r = await run(await src('strings.atto'));
+  assert.deepEqual([r.value, r.stdout], [0n, 'Hello, Atto!\ntrue\ntrue\ntrue\nstrings compare by content\n']);
+  r = await run(await src('match.atto'));
+  assert.deepEqual([r.value, r.stdout], [1n, '-\n-\nFizz\n-\nBuzz\nbool arms\n']);
+  const actors = compiler.compile(await src('actors.atto'));
+  assert.equal(actors.ok, true);
+  assert.deepEqual(actorNames(await WebAssembly.compile(actors.wasm)), ['Counter']);
   const e = compiler.compile(await src('error.atto'));
   assert.equal(e.ok, false);
   assert.match(e.diagnostics[0].message, /^E_IMMUTABLE/);
@@ -111,13 +117,20 @@ test('invalid programs fail closed and never return wasm', () => {
     [main('  return 42;') + ' malicious', 'E_TOPLEVEL'],
     [main('  return 9223372036854775808;'), 'E_INTEGER_RANGE'],
     [main('  return 7 / 2;'), 'E_UNSUPPORTED'],
-    [main('  int x = 7;\n  return x;'), 'E_SYNTAX'],
+    [main('  float x = 7.0;\n  return 0;'), 'E_SYNTAX'],
+    [main('  int x = 7;\n  x = 8;\n  return x;'), 'E_IMMUTABLE'],
+    [main('  val n = 2;\n  stdio.println("n=" + n);\n  return 0;'), 'E_TYPE'],
+    [main('  match 3\n    1 -> { return 1; }\n  end\n  return 0;'), 'E_MATCH'],
+    [main('  val f: float = 3;\n  return 0;'), 'E_TYPE'],
     [main('  if 1 then\n    return 1;\n  fi\n  return 0;'), 'E_TYPE'],
-    [main('  val s = "text";\n  return 0;'), 'E_UNSUPPORTED_TYPE'],
+    [main('  val a = [1, 2];\n  return 0;'), 'E_UNSUPPORTED'],
     [main('  return 0;') + '\u0000', 'E_NUL'],
     ['fnc helper(): int { return 1; }', 'E_ENTRY'],
     ['fnc f(int a): int {\n  if a > 1 then\n    return 1;\n  fi\n}\n' + main('  return f(0);'), 'E_RETURN'],
-    ['define class P as\nend\n' + main('  return 0;'), 'E_UNSUPPORTED'],
+    ['define abstract class P as\nend\n' + main('  return 0;'), 'E_UNSUPPORTED'],
+    ['define actor W as\n  receive(int v): int { return v; }\nend\n' + main('  return 0;'), 'E_TYPE'],
+    ['define class P as\n  static fnc f(): int { return 1; }\nend\n' + main('  return P.f();'), 'E_PRIVATE'],
+    [main('  return 5 % 2;'), 'E_UNSUPPORTED'],
   ]) {
     const r = compiler.compile(source);
     assert.equal(r.ok, false, source);
@@ -148,8 +161,8 @@ test('generated programs agree with expected arithmetic', async () => {
 });
 
 test('checked arithmetic panics with a language-level message', async () => {
-  let r = await run('fnc zero(): int { return 0; }\n' + main('  return 5 % zero();'));
-  assert.equal(r.message, 'E_PANIC: division by zero');
+  let r = await run('define class N as\n  pub int v: 1\nend\n' + main('  let t = 0;\n  for (let i = 0; i < 1000000; i++) {\n    val n = new N();\n    t = t + n.v;\n  }\n  return t;'));
+  assert.match(r.message, /^E_PANIC: heap exhausted/);
   r = await run(main('  val m: int = -9223372036854775808;\n  return m - 1;'));
   assert.equal(r.message, 'E_PANIC: integer overflow');
   r = await run('fnc down(int n): int { return down(n + 1); }\n' + main('  return down(0);'));
@@ -203,4 +216,25 @@ test('stdout truncation never splits a surrogate pair', () => {
   const exact = { text: '', truncated: false };
   appendCapped(exact, 'a'.repeat(STDOUT_LIMIT));
   assert.deepEqual([exact.text.length, exact.truncated], [STDOUT_LIMIT, false]);
+});
+
+test('pinned compiler rejects all syntax previews without an executable artifact', async () => {
+  for (const id of PREVIEW_EXAMPLES) {
+    const source = await readFile(new URL('../examples/' + id + '.atto', import.meta.url), 'utf8');
+    const result = compiler.compile(source);
+    assert.equal(result.ok, false, id + ' was unexpectedly accepted');
+    assert.equal(result.wasm, undefined, id + ' produced Wasm on rejection');
+    assert.ok(result.diagnostics?.length, id + ' must have a diagnostic');
+  }
+});
+
+test('generator and recursion panic codes are terminal, never Err values', () => {
+  for (const [code, message] of [
+    [4, 'E_PANIC: invalid generator handle or state'],
+    [5, 'E_PANIC: generator step budget exhausted (a pull ran too long without yielding)'],
+    [6, 'E_PANIC: stack overflow (more than 1024 nested recursive calls)']
+  ]) {
+    const instance = { exports: { panic_code: { value: code } } };
+    assert.equal(describePanic(instance, new WebAssembly.RuntimeError('unreachable')), message);
+  }
 });

@@ -10,9 +10,19 @@ export const PAGES_ASSETS = Object.freeze([
   'index.html',
   'styles.css',
   'src/app.js',
+  'src/example-catalog.js',
   'src/compiler.js',
   'src/compiler-worker.js',
   'src/runner-worker.js',
+  'src/guest-import-abi.js',
+  'src/actor-host.js',
+  'src/local-actor-registry.js',
+  'src/local-actor-job-router.js',
+  'src/local-actor-groups.js',
+  'src/actor-worker.js',
+  'src/actor-abi-version.js',
+  'src/tenant-actor-host.js',
+  'src/wasm-memory-admission.js',
   'src/guest.js',
   'src/worker-task.js',
   'src/editor.js',
@@ -26,15 +36,38 @@ export const PAGES_ASSETS = Object.freeze([
   'src/compiler-pin.js',
   'public/atto_compiler.wasm',
   'public/atto_compiler.receipt.json',
-  'public/oreslang_format.wasm',
-  'public/oreslang_format.receipt.json',
+  'public/atto_format.wasm',
+  'public/atto_format.receipt.json',
   'docs/COMPILER_CONTRACT.md',
+  'examples/actors.atto',
+  'examples/channel-bounded.atto',
+  'examples/channel-probe.atto',
+  'examples/channel-unbounded.atto',
+  'examples/classes.atto',
   'examples/conditions.atto',
+  'examples/enums.atto',
   'examples/error.atto',
   'examples/fib.atto',
+  'examples/floats.atto',
   'examples/hello.atto',
+  'examples/match.atto',
   'examples/overflow.atto',
   'examples/primes.atto',
+  'examples/result-option.atto',
+  'examples/rx-interop.atto',
+  'examples/rx-observable.atto',
+  'examples/strings.atto',
+  'examples/preview/boolean-operators.atto',
+  'examples/preview/generators.atto',
+  'examples/preview/async-iterators.atto',
+  'examples/preview/tasks-async.atto',
+  'examples/preview/match-values.atto',
+  'examples/preview/match-types-is.atto',
+  'examples/preview/use-using-with.atto',
+  'examples/preview/function-pipeline.atto',
+  'examples/preview/actor-pipeline.atto',
+  'examples/preview/supervisor-mailbox.atto',
+  'examples/trap.atto',
 ]);
 
 async function checkedFile(root, name) {
@@ -84,8 +117,8 @@ export async function packagePages({
       createHash('sha256').update(compiler).digest('hex') !== receipt.compiler_sha256) {
     throw new Error('Compiler receipt, pinned digest or byte length does not match');
   }
-  const formatter = files.find(x => x.name === 'public/oreslang_format.wasm').bytes;
-  const formatterReceipt = JSON.parse(files.find(x => x.name === 'public/oreslang_format.receipt.json').bytes.toString('utf8'));
+  const formatter = files.find(x => x.name === 'public/atto_format.wasm').bytes;
+  const formatterReceipt = JSON.parse(files.find(x => x.name === 'public/atto_format.receipt.json').bytes.toString('utf8'));
   if (formatterReceipt.schema !== 'atto.browser.formatter.vendor.v1' ||
       formatterReceipt.source_head !== FORMATTER_SOURCE_COMMIT ||
       formatterReceipt.wasm_sha256 !== FORMATTER_SHA256 ||
