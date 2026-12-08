@@ -7,3 +7,7 @@ The only executable feature forward-ported in this step is the host-only Message
 Historical dual-output compiler selection, generated ESM validation/execution, canonical guest factory, compiler and JS bridge provenance, UI/backend selection and browser/download tests are still required. The historical files remain in the first parent. Do not enable arbitrary JavaScript execution, downgrade compiler pins, replace the current runtime with the old fault-aborting scheduler, or publish assets. Resolve #78 first; retain independent review and exact combined-tree execution. This is incomplete work, not a completed dual-output feature.
 
 Local Node 22.16: eight test methods, including real MessageChannel FIFO and 7,776 five-action histories (38,880 transitions) with a separate logical settlement oracle. Injection models delayed notifications, not physical port-close receipts or guest suspension. The test does not establish full compiler or browser parity.
+
+## Current-main reconciliation
+
+Main independently added a FIFO turn queue. Preserve its original tests unchanged, export MAX_PENDING_TURNS, ignore out-of-order notifications, and retain extended tests separately. Close remains nonthrowing for compatibility, returning a stable logical cleanup receipt; this is not physical termination evidence. The bounded oracle was executed on the reconciled function in V8 (7,776 histories / 38,880 transitions), plus a cleanup failure control. Fresh Node/browser CI required; not wired to runtime yet.

@@ -1,44 +1,44 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createTurnQueue} from '../src/tenant-turn-queue.mjs';
-function fake(){
- const sent=[],closes=[];let port,failPost=false,failClose=false;
- class Channel {constructor(){port=this.port1={close(){closes.push(1);if(failClose)throw Error('close failed');}};this.port2={postMessage(id){sent.push(id);if(failPost)throw Error('post failed');},close(){closes.push(2);}};}}
- return {Channel,sent,closes,deliver:id=>port.onmessage?.({data:id}),messageError:()=>port.onmessageerror?.(),stale:()=>port.onmessage,failPost:()=>{failPost=true;},recoverPost:()=>{failPost=false;},failClose:()=>{failClose=true;}};
+import {createTurnQueue,MAX_PENDING_TURNS} from '../src/tenant-turn-queue.mjs';
+class FakeChannel {
+  static current;
+  constructor(){
+    FakeChannel.current=this;this.wakes=[];this.fail=false;this.closed=[];
+    this.port1={onmessage:null,close:()=>{this.closed.push(1);if(this.failClose)throw Error('close failure');}};
+    this.port2={postMessage:n=>{if(this.fail){this.fail=false;throw Error('post failure');}this.wakes.push(n);},close:()=>this.closed.push(2)};
+  }
+  deliver(n){this.port1.onmessage?.({data:n});}
 }
-test('real MessageChannel task boundary and FIFO',async()=>{const q=createTurnQueue();try{const seen=[];const a=q.yieldTurn().then(()=>seen.push(1)),b=q.yieldTurn().then(()=>seen.push(2));await Promise.resolve();assert.deepEqual(seen,[]);await Promise.all([a,b]);assert.deepEqual(seen,[1,2]);}finally{q.close();}});
-test('capacity denial does not consume a slot',async()=>{const f=fake(),q=createTurnQueue({MessageChannelImpl:f.Channel,capacity:1});const a=q.yieldTurn();await assert.rejects(q.yieldTurn(),/E_TASK_LIMIT/);f.deliver(f.sent[0]);await a;const b=q.yieldTurn();f.deliver(f.sent[1]);await b;q.close();});
-test('failed post cannot settle a later turn',async()=>{const f=fake(),q=createTurnQueue({MessageChannelImpl:f.Channel});f.failPost();await assert.rejects(q.yieldTurn(),/post failed/);f.recoverPost();let settled=false;const b=q.yieldTurn().then(()=>{settled=true;});f.deliver(f.sent[0]);await Promise.resolve();assert.equal(settled,false);f.deliver(f.sent[1]);await b;q.close();});
-test('duplicates and foreign message ids cannot settle a different turn',async()=>{const f=fake(),q=createTurnQueue({MessageChannelImpl:f.Channel});const a=q.yieldTurn();let settled=false;const b=q.yieldTurn().then(()=>{settled=true;});f.deliver(f.sent[0]);await a;for(const id of [f.sent[0],999,'2',null])f.deliver(id);await Promise.resolve();assert.equal(settled,false);f.deliver(f.sent[1]);await b;q.close();});
-test('close rejects every pending turn even when a port close throws',async()=>{const f=fake(),q=createTurnQueue({MessageChannelImpl:f.Channel});const a=q.yieldTurn(),b=q.yieldTurn();const results=Promise.allSettled([a,b]);const stale=f.stale();f.failClose();assert.throws(()=>q.close(),/cleanup unconfirmed/);assert.deepEqual(f.closes,[1,2]);stale({data:f.sent[0]});assert.deepEqual((await results).map(x=>x.status),['rejected','rejected']);await assert.rejects(q.yieldTurn(),/E_TASK_CANCELLED/);q.close();});
-test('messageerror fences admissions and settles pending requests',async()=>{const f=fake(),q=createTurnQueue({MessageChannelImpl:f.Channel});const a=q.yieldTurn();const rejected=assert.rejects(a,/E_TASK_CANCELLED/);f.messageError();await rejected;await assert.rejects(q.yieldTurn(),/E_TASK_CANCELLED/);assert.deepEqual(f.closes,[1,2]);});
-test('invalid capacity rejected before opening ports',()=>{for(const capacity of [0,-1,1.5,20001,NaN,Infinity,true])assert.throws(()=>createTurnQueue({capacity}),/invalid capacity/);});
-
-test('bounded failed-post, stale notification and close refinement',async()=>{
- const actions=['admit','failed','first','last','duplicate','close'];
- let histories=0,steps=0;
- for(let n=0;n<6**5;n++){
-  const f=fake(),q=createTurnQueue({MessageChannelImpl:f.Channel,capacity:2});
-  let code=n,closed=false;const expected=[],observed=[],ids=[],pending=new Map();
-  function admit(failed){
-   const i=expected.length;expected.push('pending');observed.push('pending');
-   const mayPost=!closed&&pending.size<2;
-   if(failed)f.failPost();
-   q.yieldTurn().then(()=>{observed[i]='resolved';},()=>{observed[i]='rejected';});
-   f.recoverPost();
-   if(!mayPost||failed)expected[i]='rejected';
-   if(mayPost){const id=f.sent.at(-1);ids.push(id);if(!failed)pending.set(id,i);}
-  }
-  function deliver(id){f.deliver(id);if(!closed&&pending.has(id)){expected[pending.get(id)]='resolved';pending.delete(id);}}
-  for(let k=0;k<5;k++){
-   const action=actions[code%6];code=Math.floor(code/6);
-   if(action==='admit'||action==='failed')admit(action==='failed');
-   else if(action==='close'){q.close();closed=true;for(const i of pending.values())expected[i]='rejected';pending.clear();}
-   else if(action==='duplicate'){deliver(ids[0]);deliver(ids[0]);}
-   else deliver(action==='first'?ids[0]:ids.at(-1));
-   await Promise.resolve();assert.deepEqual(observed,expected,`${n}:${k}:${action}`);steps++;
-  }
-  q.close();for(const i of pending.values())expected[i]='rejected';await Promise.resolve();assert.deepEqual(observed,expected);histories++;
- }
- assert.equal(histories,7776);assert.equal(steps,38880);console.log(`histories=${histories} transitions=${steps}`);
+test('real MessageChannel yields beyond microtasks and preserves FIFO',async()=>{
+  const q=createTurnQueue(),order=[];
+  try{const a=q.yieldTurn().then(()=>order.push('a')),b=q.yieldTurn().then(()=>order.push('b'));
+    await Promise.resolve();assert.deepEqual(order,[]);await Promise.all([a,b]);assert.deepEqual(order,['a','b']);
+  }finally{q.close();}
+});
+test('stale and unknown wake identities cannot settle another turn',async()=>{
+  const q=createTurnQueue({MessageChannelImpl:FakeChannel}),c=FakeChannel.current,order=[];
+  const a=q.yieldTurn().then(()=>order.push('a')),b=q.yieldTurn().then(()=>order.push('b'));
+  c.deliver(999);await Promise.resolve();assert.deepEqual(order,[]);
+  c.deliver(c.wakes[0]);await a;c.deliver(c.wakes[0]);await Promise.resolve();assert.deepEqual(order,['a']);
+  c.deliver(c.wakes[1]);await b;assert.deepEqual(order,['a','b']);q.close();
+});
+test('failed post rolls back only its ticket and does not poison subsequent admission',async()=>{
+  const q=createTurnQueue({MessageChannelImpl:FakeChannel}),c=FakeChannel.current;
+  const a=q.yieldTurn();c.fail=true;await assert.rejects(q.yieldTurn(),/post failure/);
+  const b=q.yieldTurn();assert.deepEqual(c.wakes,[1,3]);c.deliver(1);await a;c.deliver(3);await b;q.close();
+});
+test('close settles all waiters, tolerates close errors and rejects later admission',async()=>{
+  const q=createTurnQueue({MessageChannelImpl:FakeChannel}),c=FakeChannel.current;
+  const a=q.yieldTurn(),b=q.yieldTurn(),old=c.port1.onmessage;
+  const checks=[assert.rejects(a,/E_TASK_CANCELLED/),assert.rejects(b,/E_TASK_CANCELLED/)];
+  c.failClose=true;q.close();q.close();old({data:1});await Promise.all(checks);
+  assert.deepEqual(c.closed,[1,2]);await assert.rejects(q.yieldTurn(),/E_TASK_CANCELLED/);
+});
+test('bounded queue rejects before posting and recovers capacity after settlement',async()=>{
+  const q=createTurnQueue({MessageChannelImpl:FakeChannel}),c=FakeChannel.current;
+  const first=q.yieldTurn(),rest=Array.from({length:MAX_PENDING_TURNS-1},()=>q.yieldTurn());
+  await assert.rejects(q.yieldTurn(),/E_TASK_LIMIT/);assert.equal(c.wakes.length,MAX_PENDING_TURNS);
+  c.deliver(1);await first;const last=q.yieldTurn();assert.equal(c.wakes.length,MAX_PENDING_TURNS+1);
+  const checks=[...rest,last].map(p=>assert.rejects(p,/E_TASK_CANCELLED/));q.close();await Promise.all(checks);
 });

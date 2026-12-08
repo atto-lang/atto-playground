@@ -1,12 +1,13 @@
 /** Host-only task-turn carrier. Does not implement guest preemption or lowering. */
-export function createTurnQueue({MessageChannelImpl=globalThis.MessageChannel, capacity=20000}={}) {
+export const MAX_PENDING_TURNS=20000;
+export function createTurnQueue({MessageChannelImpl=globalThis.MessageChannel, capacity=MAX_PENDING_TURNS}={}) {
   if(typeof MessageChannelImpl!=='function')throw Error('E_SCHEDULER: MessageChannel unavailable');
   if(!Number.isSafeInteger(capacity)||capacity<1||capacity>20000)throw RangeError('E_TASK_LIMIT: invalid capacity');
   const channel=new MessageChannelImpl(), pending=new Map();
-  let closed=false, next=0;
+  let closed=false, next=0, receipt;
   const cancelled=()=>Error('E_TASK_CANCELLED: tenant turn queue closed');
   function close(){
-    if(closed)return;
+    if(closed)return receipt;
     closed=true;
     // Logical settlement must not depend on successful physical port close.
     for(const turn of pending.values())turn.reject(cancelled());
@@ -15,11 +16,14 @@ export function createTurnQueue({MessageChannelImpl=globalThis.MessageChannel, c
     for(const cleanup of [()=>{channel.port1.onmessage=null;},()=>{channel.port1.onmessageerror=null;},()=>channel.port1.close(),()=>channel.port2.close()]){
       try{cleanup();}catch(error){failure??=error;}
     }
-    if(failure)throw Error('E_SCHEDULER: port cleanup unconfirmed',{cause:failure});
+    receipt=Object.freeze({cleanupConfirmed:!failure});
+    return receipt;
   }
   try {
     channel.port1.onmessage=({data})=>{
       if(closed||!Number.isSafeInteger(data))return;
+      const first=pending.keys().next().value;
+      if(data!==first)return; // Preserve main's FIFO admission contract.
       const turn=pending.get(data);
       if(!turn)return; // Duplicate or delayed post from a failed admission.
       pending.delete(data);turn.resolve();
