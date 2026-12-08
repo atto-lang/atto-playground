@@ -9,7 +9,7 @@ import { join, resolve, sep, extname } from 'node:path';
 import { tmpdir } from 'node:os';
 
 const root = process.env.ATTO_STATIC_ROOT ? resolve(process.env.ATTO_STATIC_ROOT) : resolve(new URL('..', import.meta.url).pathname);
-const mime = { '.mjs':'text/javascript', '.html':'text/html', '.css':'text/css', '.js':'text/javascript', '.wasm':'application/wasm', '.md':'text/plain' };
+const mime = { '.html':'text/html', '.css':'text/css', '.js':'text/javascript', '.wasm':'application/wasm', '.md':'text/plain' };
 const requests = [];
 const server = createServer(async (req, res) => {
   requests.push({method:req.method, url:req.url});
@@ -95,9 +95,9 @@ try {
   const source=text=>js("(()=>{const e=document.querySelector('#source');e.value="+JSON.stringify(text)+";e.dispatchEvent(new Event('input',{bubbles:true}));})()");
   // examples are fetched .atto files, so wait for the editor to be replaced
   const example=async name=>{
+    const expected = await readFile(new URL('../examples/' + name + '.atto', import.meta.url), 'utf8');
     await js("(()=>{const e=document.querySelector('#example');e.value="+JSON.stringify(name)+";e.dispatchEvent(new Event('change',{bubbles:true}));})()");
-    const expected=await readFile(join(root,'examples',name+'.atto'),'utf8');
-    await poll(async()=>(await view())?.source===expected,'example '+name+' loaded');
+    await poll(async()=> (await view())?.source === expected, 'example '+name+' loaded');
   };
   async function run(kind,expected) {
     await click('run');
@@ -111,6 +111,21 @@ try {
   await cdp('Page.setDownloadBehavior',{behavior:'allow',downloadPath:downloads});
   await navigate(base);
   ok('static site resolves under /play/');
+  const beforeResize = await view();
+  assert.equal(await js("document.querySelector('#splitter').getAttribute('aria-valuenow')"), '53');
+  assert.equal(await js("document.querySelector('#splitter').getAttribute('role')"), 'separator');
+  await js("(()=>{const s=document.querySelector('#splitter');s.focus();s.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight',bubbles:true,cancelable:true}));})()");
+  assert.equal(await js("document.querySelector('#splitter').getAttribute('aria-valuenow')"), '58');
+  await js("document.querySelector('#splitter').dispatchEvent(new KeyboardEvent('keydown',{key:'End',bubbles:true,cancelable:true}))");
+  assert.equal(await js("document.querySelector('#splitter').getAttribute('aria-valuenow')"), '75');
+  await js("document.querySelector('#splitter').dispatchEvent(new KeyboardEvent('keydown',{key:'Home',bubbles:true,cancelable:true}))");
+  assert.equal(await js("document.querySelector('#splitter').getAttribute('aria-valuenow')"), '25');
+  await js("document.querySelector('#splitter').dispatchEvent(new KeyboardEvent('keydown',{key:'0',bubbles:true,cancelable:true}))");
+  assert.equal(await js("document.querySelector('#splitter').getAttribute('aria-valuenow')"), '53');
+  assert.equal((await view()).source, beforeResize.source, 'resizing must not mutate program text');
+  assert.equal((await view()).kind, beforeResize.kind, 'resizing must not run code');
+  ok('keyboard-accessible splitter resizes, clamps, resets and preserves source');
+
 
   const unformatted='fnc main() -> int {\nreturn 42;\n}\n';
   await source(unformatted);
@@ -144,6 +159,23 @@ try {
   assert.equal(await js("document.querySelector('#syntax-layer .tok-keyword')?.textContent"),'fnc');
   assert.equal(await js("document.querySelector('#syntax-layer').textContent"),customSource);
   ok('custom + saves a named program in browser localStorage with syntax coloring');
+  await click('export-custom');
+  const exportedJson = await poll(async () => {
+    const files = (await readdir(downloads)).filter(n => n === 'atto-programs-backup.json');
+    if (!files.length) return null;
+    try { return JSON.parse(await readFile(join(downloads,files[0]),'utf8')); }
+    catch { return null; }
+  },'downloaded JSON program backup');
+  assert.equal(exportedJson.format,'atto.playground.programs.v1');
+  assert.equal(exportedJson.programs[0].source,customSource);
+  ok('Export JSON downloads an actual local-only program backup');
+  const importBody = JSON.stringify({format:'atto.playground.programs.v1',
+    programs:[{name:'Imported 7',source:'fnc main() -> int { return 7; }',updatedAt:5}]});
+  await js("(()=>{const f=new File(["+JSON.stringify(importBody)+"],'programs.json',{type:'application/json'});const d=new DataTransfer();d.items.add(f);const e=document.querySelector('#import-file');e.files=d.files;e.dispatchEvent(new Event('change',{bubbles:true}));})()");
+  const imported = await poll(async()=>js("JSON.parse(localStorage.getItem('atto.playground.saved-programs.v1')).some(p=>p.name==='Imported 7'&&p.source.includes('return 7'))"),'imported JSON program');
+  assert.equal(imported,true);
+  assert.equal(await js('Array.from(document.querySelectorAll("#example option")).some(o=>o.value==="saved:Imported 7")'),true);
+  ok('Import JSON validates and adds a named program to localStorage');
   await example('primes');
   await js("(()=>{const e=document.querySelector('#example');e.value='saved:Demo 42';e.dispatchEvent(new Event('change',{bubbles:true}));})()");
   assert.equal((await view()).source,customSource);
@@ -195,6 +227,56 @@ try {
   s=await run('success','main() → 10');
   assert.match(s.output,/^2\n3\n5\n7\n11\n13\n17\n19\n23\n29\nmain\(\) → 10/);
   ok('loops example executes with stdout');
+  // Network race: selecting a slow example must revoke old executable bytes
+  // immediately. User edits while fetching must win over the stale response.
+  await example('hello');
+  await run('success','main() → 42');
+  await js(`(()=>{
+    const originalFetch = window.fetch.bind(window);
+    window.fetch = (url, ...args) => String(url).includes('/examples/trap.atto')
+      ? new Promise((resolve, reject) => {
+          window.__releaseDelayedSample = () => {
+            window.fetch = originalFetch;
+            originalFetch(url, ...args).then(resolve, reject);
+          };
+        })
+      : originalFetch(url, ...args);
+  })()`);
+  await js("(()=>{const e=document.querySelector('#example');e.value='trap';e.dispatchEvent(new Event('change',{bubbles:true}));})()");
+  const loading = await poll(async () => {
+    const v = await view();
+    return v?.output?.includes('Loading example.') ? v : null;
+  }, 'loading sample invalidates prior Wasm');
+  assert.equal(loading.runDisabled, true);
+  assert.equal(loading.downloadDisabled, true);
+  assert.equal(loading.bytes, '—');
+  await source('pub fnc main(): int { return 21; }');
+  assert.equal(await js("document.querySelector('#example').value"), 'hello');
+  await js("window.__releaseDelayedSample()");
+  await run('success','main() → 21');
+  assert.equal((await view()).source, 'pub fnc main(): int { return 21; }');
+  ok('delayed sample fetch cannot overwrite user edits or retain stale Wasm');
+
+  // Every staged syntax preview loads, disables Run and leaves no old artifact.
+  for (const [id, needle] of [
+    ['trap','trap "id'], ['result-option','Result<int'],
+    ['channel-bounded','Channel<int>.bounded'], ['channel-probe','try readch'],
+    ['channel-unbounded','Channel<int>.unbounded'],
+    ['rx-observable','rx.Observable'], ['rx-interop','rx.from_channel']
+  ]) {
+    await example(id);
+    const preview = await poll(async () => {
+      const v = await view();
+      return v?.source?.includes(needle) && v.runDisabled ? v : null;
+    }, 'preview '+id+' selected');
+    assert.match(preview.output, /Syntax preview only/);
+    assert.equal(preview.bytes, '—');
+    assert.equal(preview.downloadDisabled, true);
+  }
+  await source('pub fnc main(): int { return 42; }');
+  assert.equal((await view()).runDisabled, false);
+  await run('success','main() → 42');
+  ok('seven syntax previews cannot run or leak Wasm; editing permits real compiler execution');
   await example('error');
   s=await run('error','E_IMMUTABLE');
   assert.equal(s.bytes,'—');assert.equal(s.downloadDisabled,true);
@@ -204,12 +286,23 @@ try {
   await js("document.querySelector('#diagnostics button').click()");
   assert.equal(await js("document.activeElement?.id"),'source');
   ok('compiler errors switch to Diagnostics and jump to the native editor');
+  // The pinned compiler now supports ordinary 'define class'. Use a
+  // genuinely unsupported abstract class to preserve the fail-closed gate.
+  await source('define abstract class Point as\nend\npub fnc main(): int { return 42; }');
+  s=await run('error', 'E_UNSUPPORTED');
+  assert.match(s.diagnostics, /E_UNSUPPORTED/);
+  assert.equal(s.bytes, '—');
+  assert.equal(s.downloadDisabled, true);
+  assert.equal(await js("document.querySelector('#status').textContent"), 'Compiler error');
+  await source('pub fnc main(): int { return 42; }');
+  await run('success', 'main() → 42');
+  ok('unsupported abstract class yields no artifact, then real Wasm recovers');
   await source('fnc main() -> int { return 2 + ; }');
   s=await run('error','E_SYNTAX');
   assert.equal(s.downloadDisabled,true);
   ok('syntax error rejected in UI');
   await source('define class N as\n  pub int v: 1\nend\nfnc main() -> int {\n  let t = 0;\n  for (let i = 0; i < 1000000; i++) {\n    val n = new N();\n    t = t + n.v;\n  }\n  return t;\n}');
-  s=await run('error','E_PANIC: object heap exhausted');
+  s=await run('error','E_PANIC: heap exhausted');
   assert.match(s.bytes,/^\d+ bytes$/);
   ok('runtime panic distinguished from compile error');
   await example('classes');
@@ -220,11 +313,26 @@ try {
   s=await run('success','main() → 7');
   assert.match(s.output,/^green after 7 changes\nmain\(\) → 7/);
   ok('define enum values compare and flow through functions');
+  await example('floats');
+  s=await run('success','main() → 18');
+  assert.match(s.output,/^12\.566370614359172\n3\.5\n0\.30000000000000004\n1\.0E7\nInfinity\n1477\.8918800354004\nmain\(\) → 18/);
+  ok('float example prints exactly what the Java reference prints');
+  await example('strings');
+  s=await run('success','main() → 0');
+  assert.match(s.output,/^Hello, Atto!\ntrue\ntrue\ntrue\nstrings compare by content\nmain\(\) → 0/);
+  ok('string values: join, trim, members, content equality and ordering');
+  await example('match');
+  s=await run('success','main() → 1');
+  assert.match(s.output,/^-\n-\nFizz\n-\nBuzz\nbool arms\nmain\(\) → 1/);
+  ok('match over/on and legacy arms with bindings execute in order');
+  await source('pub fnc main(): int {\n  let s: string = "0123456789abcdef";\n  loop {\n    s = s + s;\n  }\n}');
+  s=await run('error','E_PANIC: heap exhausted');
+  ok('runaway string concatenation hits the bounded heap, not the browser');
   await example('actors');
   s=await run('success','main() → 0');
   assert.match(s.output,/^main sent 5 messages\n1\n3\n6\n10\n15\nmain\(\) → 0/);
-  assert.match(s.output,/1 actor in one tenant Web Worker/);
-  ok('define actor: mail is delivered FIFO to actor state inside its tenant Web Worker');
+  assert.match(s.output,/1 actor in one tenant Worker/);
+  ok('define actor: mail is delivered FIFO in one tenant Worker with private Wasm state');
   const counter='define actor Counter as\n  let int total = 0;\n  receive(ActorMail<int> mail): void {\n    self.total = self.total + mail.value;\n    stdio.println(mail.sequence * 1000 + self.total);\n    return;\n  }\nend\n';
   await source(counter+'pub fnc main(): int {\n  val a = spawn Counter();\n  val b = spawn Counter();\n  a.send(1);\n  b.send(10);\n  a.send(2);\n  b.send(20);\n  return 3;\n}');
   s=await run('success','main() → 3');
@@ -232,8 +340,8 @@ try {
     const lines=s.output.split('\nmain()')[0].split('\n').sort();
     assert.deepEqual(lines,['1','10','1003','1030'].sort(),'each actor owns its state and sequence');
   }
-  assert.match(s.output,/2 actors in one tenant Web Worker/);
-  ok('two actors share their tenant Worker with independent memory');
+  assert.match(s.output,/2 actors in one tenant Worker/);
+  ok('two actors run as independent Wasm instances in one Worker');
   await source('define actor W as\n  receive(ActorMail<int> mail): void {\n    stdio.println(mail.value);\n    stdio.println(mail.value * 9223372036854775807);\n    return;\n  }\nend\npub fnc main(): int {\n  val w = spawn W();\n  w.send(7);\n  w.send(8);\n  return 0;\n}');
   s=await run('error','E_PANIC: integer overflow in actor W#0');
   assert.match(s.output,/^7\nE_PANIC: integer overflow in actor W#0/);
@@ -292,51 +400,8 @@ try {
   s=await run('error','E_TOPLEVEL');
   assert.equal(s.injected,false);
   ok('HTML injection input rejected and not executed');
-  await js("(()=>{const e=document.querySelector('#backend');e.value='javascript';e.dispatchEvent(new Event('change',{bubbles:true}));})()");
-  assert.equal((await view()).downloadDisabled,true);
-  for(const [name,want] of [['hello','main() → 42'],['fib','main() → 144'],['primes','main() → 10'],['classes','main() → 42'],['enums','main() → 7'],['actors','main() → 0']]){
-    await example(name);await run('success',want);
-  }
-  assert.match((await view()).output,/1 actor in one tenant Web Worker/);
-  ok('JavaScript backend executes functions, recursion, loops, classes, enums and source actors');
-  await source('pub fnc main(): int { return 84; }');await run('success','main() → 84');await click('download');
-  const esmPath=join(downloads,'main.mjs');await poll(async()=>{try{return (await readFile(esmPath,'utf8')).includes('export function instantiate')}catch{return false}},'downloaded ESM');
-  const downloaded=await import('data:text/javascript,'+encodeURIComponent(await readFile(esmPath,'utf8')));
-  assert.equal(downloaded.instantiate().exports.main(),84n);
-  ok('JavaScript artifact downloads as executable ESM and changing backend invalidates it');
-  await source('pub fnc main(): int { val x=9223372036854775807; return x+1; }');
-  await run('error','E_PANIC: integer overflow');
-  await source('pub fnc main(): int { loop {} }');await run('error','deadline');
-  await source('pub fnc main(): int { return 43; }');await run('success','main() → 43');
-  ok('JavaScript backend preserves checked overflow, hard Worker deadline and recovery');
-  const tenantResult=await js(`(async()=>{
-    const {createCompiler}=await import('/play/src/compiler.js');
-    const {createTenantPool}=await import('/play/src/tenant-pool.js');
-    const compiler=await createCompiler(new Uint8Array(await(await fetch('/play/public/atto_compiler.wasm')).arrayBuffer()));
-    const created=[],NativeWorker=globalThis.Worker;
-    class ObservedWorker extends NativeWorker{constructor(url,options){super(url,options);created.push(new URL(url).pathname);}}
-    const pool=createTenantPool({WorkerImpl:ObservedWorker});
-    const source='define actor C as let int n=0; receive(ActorMail<int> mail): void {self.n=self.n+mail.value;stdio.println(self.n);return;} end pub fnc main(): int {val a=spawn C();val b=spawn C();a.send(40);b.send(7);a.send(2);return 0;}';
-    const outcomes=[];
-    try{
-      for(const target of ['wasm','javascript']){
-        const c=compiler.compile(source,target),spin=compiler.compile('pub fnc main(): int {loop {}}',target);
-        const payload=x=>target==='wasm'?{target,wasm:x.wasm}:{target,esm:x.esm};
-        const blocked=pool.run('blocked',payload(spin),250).then(()=>false,e=>e.message.includes('deadline'));
-        const healthy=await pool.run('healthy',payload(c),3000);
-        const again=await pool.run('healthy',payload(c),3000);
-        outcomes.push({target,healthy,again,blocked:await blocked,count:pool.count});
-      }
-      return {outcomes,created};
-    }finally{pool.close();}
-  })()`);
-  for(const x of tenantResult.outcomes){assert.equal(x.blocked,true);assert.equal(x.healthy.stdout,'40\n7\n42\n');assert.deepEqual(x.healthy,x.again);assert.equal(x.healthy.privateMemories,3);assert.equal(x.count,0);}
-  assert.equal(tenantResult.created.length,6);
-  assert.ok(tenantResult.created.every(x=>x==='/play/src/tenant-worker.js'));
-  assert.ok(!requests.some(r=>r.url.includes('/play/src/actor-worker.js')),'no per-actor child Worker is created by either target');
-  ok('both backends isolate concurrent tenants, survive a sibling tenant timeout and allocate one Worker per tenant run');
   assert.ok(requests.some(r=>r.url.includes('/play/public/atto_compiler.wasm')));
-  assert.ok(requests.some(r=>r.url.includes('/play/src/tenant-worker.js')),'tenant worker script served statically');
+  assert.ok(requests.some(r=>r.url.includes('/play/src/tenant-actor-host.js')),'tenant actor scheduler served statically');
   assert.ok(requests.every(r=>r.method==='GET'),'Unexpected server-side submission of code');
   ok('compiler Wasm served as static GET, no source POST');
   console.log('PASS: '+passed+' real-browser E2E scenarios');

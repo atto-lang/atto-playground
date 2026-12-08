@@ -1,27 +1,12 @@
 {
   "schema": "atto.browser.compiler.vendor.v1",
-  "source_repository": "ores-truffle-oreslang/oreslang-source.rs",
-  "source_path": "browser",
-  "bridge_source_repository": "ores-truffle-oreslang/oreslang-source.js",
-  "bridge_source_head": "55538c49c5b221d57c492667b631d21b5f623f49",
-  "bridge_source_path": "src/canonical-browser-compiler.mjs",
-  "bridge_sha256": "3454c294d7cb9c8c557723fe6baebdd0c879de4e4df95bcd8747012171f0f6bb",
-  "runtime_source_repository": "ores-truffle-oreslang/oreslang-source.js",
-  "runtime_source_head": "55538c49c5b221d57c492667b631d21b5f623f49",
-  "runtime_files": {
-    "src/canonical-actor-runtime.mjs": "3c8e2359cc10b380f244f32fa336b9f7d157164f018660d35e93bbc4c1a699a8",
-    "src/tenant-turn-queue.mjs": "85a9b13ea8eddcd62fefb08dd9fafa91ac770ba7f0c03b09580377b5762c0324"
-  },
-  "output_targets": [
-    "wasm",
-    "javascript"
-  ],
-  "source_head": "9b40edd07e78c69f541408ad41d7349f34725f1c",
-  "source_tree": "3937d26010d59d0648afe601c035afa7455557a2",
+  "source_repository": "atto-lang/atto-source.rs",
+  "source_head": "b5068d4dbbebbf2cf1f341a7c5bc72ae38298205",
+  "source_tree": "85d1cc32740ce3db46753533fc8217ae283a9735",
   "toolchain": "rustc 1.85.1 (4eb161250 2025-03-15)",
   "target": "wasm32-unknown-unknown",
   "compiler_abi": 2,
   "guest_abi": "atto.browser.guest.v2",
-  "compiler_sha256": "1acd37c8f460aba821bfe791d268f37c5fa47599d152b2108cdacb90554ead9b",
-  "compiler_bytes": 274237
+  "compiler_sha256": "bbcdc983a8b855f43b0866a44745e6a8f52082b90f7129d084fb3f7c07c4f222",
+  "compiler_bytes": 309866
 }
