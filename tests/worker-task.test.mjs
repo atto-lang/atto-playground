@@ -91,3 +91,38 @@ test('invalid deadline rejected before worker allocation', () => {
   }
   assert.equal(workers.length, 0);
 });
+
+test('late reply loses even if the timeout callback has not executed', async () => {
+  FakeWorker.instances = [];
+  let tick = 100;
+  const task = createWorkerTask({ WorkerImpl: FakeWorker, now: () => tick,
+    setTimer: () => 1, clearTimer: () => {} });
+  const pending = task.request('./worker.js', {}, 10);
+  tick = 110;
+  FakeWorker.instances[0].reply({ ok: true });
+  await assert.rejects(pending, /deadline exceeded/);
+  assert.equal(FakeWorker.instances[0].terminated, 1);
+  assert.equal(task.cancel(), false);
+});
+test('worker setup time consumes the deadline and timer failure releases admission', async () => {
+  let tick = 0;
+  class SlowWorker extends FakeWorker {
+    constructor(...args) { super(...args); tick += 20; }
+  }
+  FakeWorker.instances = [];
+  const slow = createWorkerTask({ WorkerImpl: SlowWorker, now: () => tick });
+  await assert.rejects(slow.request('./worker.js', {}, 10), /deadline exceeded/);
+  assert.equal(FakeWorker.instances[0].payload, undefined);
+  assert.equal(FakeWorker.instances[0].terminated, 1);
+  const broken = createWorkerTask({ WorkerImpl: FakeWorker, setTimer: () => { throw Error('timer unavailable'); } });
+  await assert.rejects(broken.request('./worker.js', {}, 10), /timer unavailable/);
+  assert.equal(broken.cancel(), false);
+  assert.equal(FakeWorker.instances[1].terminated, 1);
+});
+test('reject deadlines outside the portable signed timer range before allocation', () => {
+  const { task, workers } = harness();
+  for (const value of [2147483648, Number.MAX_SAFE_INTEGER]) {
+    assert.throws(() => task.request('./worker.js', {}, value), RangeError);
+  }
+  assert.equal(workers.length, 0);
+});

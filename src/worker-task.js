@@ -1,9 +1,11 @@
 /** Own one disposable worker at a time and settle every request on cancellation. */
-export function createWorkerTask({ WorkerImpl = globalThis.Worker, setTimer = setTimeout, clearTimer = clearTimeout } = {}) {
+export function createWorkerTask({ WorkerImpl = globalThis.Worker, setTimer = setTimeout, clearTimer = clearTimeout, now = () => performance.now() } = {}) {
   let active = null;
   function request(url, payload, timeoutMs, label = 'Execution') {
     if (active) throw new Error('A worker request is already active');
-    if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) throw new RangeError('Invalid worker deadline');
+    if (!Number.isFinite(timeoutMs) || timeoutMs <= 0 || timeoutMs > 0x7fffffff) throw new RangeError('Invalid worker deadline');
+    const deadline = now() + timeoutMs;
+    const timeoutError = () => new Error(`${label} deadline exceeded`);
     return new Promise((resolve, reject) => {
       let worker;
       try { worker = new WorkerImpl(url, { type: 'module' }); }
@@ -22,12 +24,15 @@ export function createWorkerTask({ WorkerImpl = globalThis.Worker, setTimer = se
         if (error) reject(error); else resolve(result);
       }
       active = { worker, cancel: () => finish(new Error('Operation cancelled')) };
-      worker.onmessage = event => finish(null, event.data);
+      worker.onmessage = event => now() >= deadline ? finish(timeoutError()) : finish(null, event.data);
       worker.onerror = () => finish(new Error('Worker failed to load or execute'));
       worker.onmessageerror = () => finish(new Error('Worker response could not be decoded'));
-      timer = setTimer(() => finish(new Error(`${label} deadline exceeded`)), timeoutMs);
-      try { worker.postMessage(payload); }
-      catch (error) { finish(error); }
+      try {
+        const remaining = deadline - now();
+        if (remaining <= 0) { finish(timeoutError()); return; }
+        timer = setTimer(() => finish(timeoutError()), Math.ceil(remaining));
+        worker.postMessage(payload);
+      } catch (error) { finish(error); }
     });
   }
   function cancel() {
