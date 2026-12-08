@@ -25,6 +25,8 @@ export const PAGES_ASSETS = Object.freeze([
   'src/wasm-memory-admission.js',
   'src/guest.js',
   'src/worker-task.js',
+  'src/tenant-pool.js',
+  'src/execution-session.js',
   'src/editor.js',
   'src/ui.js',
   'src/program-picker.js',

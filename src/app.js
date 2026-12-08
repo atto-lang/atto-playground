@@ -1,4 +1,5 @@
 import { createWorkerTask } from './worker-task.js';
+import { createExecutionSession } from './execution-session.js';
 import { installEditor } from './editor.js';
 import { formatDiagnostic, formatWasm, compilerDiagnosticGuidance } from './ui.js';
 import { installProgramPicker } from './program-picker.js';
@@ -88,7 +89,7 @@ const jumpTo = installEditor(editor, {
 });
 let working = false;
 let formatting = false;
-const workerTask = createWorkerTask();
+const executionSession = createExecutionSession();
 const formatterTask = createWorkerTask();
 const FORMAT_DEADLINE_MS = 6000;
 const COMPILE_DEADLINE_MS = 10000;
@@ -163,7 +164,7 @@ function display(message, kind = 'neutral') {
 }
 function setRunning(value) {
   working = value;
-  runButton.disabled = value || sampleLoading || isUntouchedPreview();
+  runButton.disabled = value || executionSession.quarantined || sampleLoading || isUntouchedPreview();
   stopButton.disabled = !value;
   editor.readOnly = value;
   selector.disabled = value;
@@ -173,7 +174,7 @@ function setRunning(value) {
   else if (status.textContent === 'Compiling' || status.textContent === 'Executing') status.textContent = 'Ready';
 }
 async function run() {
-  if (working || formatting || sampleLoading || isUntouchedPreview()) return;
+  if (working || formatting || sampleLoading || isUntouchedPreview() || executionSession.quarantined) return;
   const generation = ++runGeneration;
   setRunning(true);
   lastWasm = null;
@@ -185,7 +186,7 @@ async function run() {
   display('Compiling Atto source inside WebAssembly…');
   try {
     const start = performance.now();
-    const compiled = await workerTask.request(new URL('./compiler-worker.js', import.meta.url), { source: editor.value }, COMPILE_DEADLINE_MS, 'Compilation');
+    const compiled = await executionSession.compile(editor.value, COMPILE_DEADLINE_MS);
     if (generation !== runGeneration) return;
     if (!compiled.ok) {
       const missingFeature = showDiagnostic(compiled.diagnostics?.[0]);
@@ -199,7 +200,7 @@ async function run() {
     bytesLabel.textContent = `${lastWasm.byteLength} bytes`;
     downloadButton.disabled = false;
     status.textContent = 'Executing';
-    const executed = await workerTask.request(new URL('./runner-worker.js', import.meta.url), { wasm: lastWasm }, RUN_DEADLINE_MS, 'Execution');
+    const executed = await executionSession.execute(lastWasm, RUN_DEADLINE_MS);
     if (generation !== runGeneration) return;
     const printed = executed.stdout ? executed.stdout + (executed.truncated ? '\n[output truncated]\n' : '') + (executed.stdout.endsWith('\n') ? '' : '\n') : '';
     if (!executed.ok) {
@@ -212,7 +213,7 @@ async function run() {
     display(`${printed}main() → ${executed.value}\n\nCompiled ${lastWasm.byteLength} bytes of Wasm · ${Math.round(performance.now() - start)} ms${actorNote}`, 'success');
   } catch (error) {
     if (generation === runGeneration) {
-      status.textContent = 'Worker error';
+      status.textContent = executionSession.quarantined ? 'Execution quarantined' : 'Worker error';
       display(`E_HOST: ${error.message}`, 'error');
     }
   } finally { if (generation === runGeneration) setRunning(false); }
@@ -277,7 +278,7 @@ async function formatCode(checkOnly) {
     formatting = false;
     editor.readOnly = working;
     selector.disabled = working;
-    runButton.disabled = working || sampleLoading || isUntouchedPreview();
+    runButton.disabled = working || executionSession.quarantined || sampleLoading || isUntouchedPreview();
     formatButton.disabled = checkFormatButton.disabled = working || sampleLoading || isUntouchedPreview();
   }
 }
@@ -286,10 +287,15 @@ function stop() {
   if (!working) return;
   // Invalidate the old run before resolving its pending worker request.
   runGeneration++;
-  workerTask.cancel();
+  executionSession.cancel();
   setRunning(false);
-  status.textContent = 'Cancelled';
-  display('Compilation or execution cancelled.', 'neutral');
+  if (executionSession.quarantined) {
+    status.textContent = 'Execution quarantined';
+    display('E_WORKER_TERMINATION: worker termination unconfirmed; execution disabled for this page session.', 'error');
+  } else {
+    status.textContent = 'Cancelled';
+    display('Compilation or execution cancelled.', 'neutral');
+  }
 }
 function fromHash() {
   const match = /^#code=([A-Za-z0-9_-]{1,5500})$/.exec(location.hash);
@@ -333,7 +339,7 @@ function invalidateArtifact() {
   wasmPreview.textContent = 'No compiled artifact yet.';
   if (!working) {
     const preview = isUntouchedPreview();
-    runButton.disabled = sampleLoading || preview;
+    runButton.disabled = executionSession.quarantined || sampleLoading || preview;
     formatButton.disabled = checkFormatButton.disabled = sampleLoading || preview;
     status.textContent = sampleLoading ? 'Loading example' :
       preview ? 'Syntax preview · compiler support pending' : 'Source edited';
