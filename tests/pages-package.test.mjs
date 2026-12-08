@@ -144,3 +144,13 @@ test('packaged runner includes exact Wasm import ABI admission module', async t 
   const runner = await readFile(new URL('../src/runner-worker.js', import.meta.url), 'utf8');
   assert.match(runner, /from ['"]\.\/guest-import-abi\.js['"]/);
 });
+
+test('execution session and tenant pool ship byte-for-byte with the UI', async t => {
+  const root = await fixture(t);
+  const manifest = await packagePages({ root, sourceSha: 'a'.repeat(40) });
+  for (const path of ['src/execution-session.js', 'src/tenant-pool.js']) {
+    assert.equal(PAGES_ASSETS.filter(x => x === path).length, 1);
+    assert.ok(manifest.assets[path]?.bytes > 0);
+    assert.deepEqual(await readFile(join(root, '_site', path)), await readFile(join(root, path)));
+  }
+});
