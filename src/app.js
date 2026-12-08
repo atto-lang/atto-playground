@@ -1,4 +1,5 @@
 import { createWorkerTask } from './worker-task.js';
+import { createTenantPool } from './tenant-pool.js';
 import { installEditor } from './editor.js';
 import { formatDiagnostic, formatWasm, compilerDiagnosticGuidance } from './ui.js';
 import { installProgramPicker } from './program-picker.js';
@@ -89,6 +90,7 @@ const jumpTo = installEditor(editor, {
 let working = false;
 let formatting = false;
 const workerTask = createWorkerTask();
+const tenantPool = createTenantPool();
 const formatterTask = createWorkerTask();
 const FORMAT_DEADLINE_MS = 6000;
 const COMPILE_DEADLINE_MS = 10000;
@@ -199,7 +201,7 @@ async function run() {
     bytesLabel.textContent = `${lastWasm.byteLength} bytes`;
     downloadButton.disabled = false;
     status.textContent = 'Executing';
-    const executed = await workerTask.request(new URL('./runner-worker.js', import.meta.url), { wasm: lastWasm }, RUN_DEADLINE_MS, 'Execution');
+    const executed = await tenantPool.run('default', lastWasm, RUN_DEADLINE_MS);
     if (generation !== runGeneration) return;
     const printed = executed.stdout ? executed.stdout + (executed.truncated ? '\n[output truncated]\n' : '') + (executed.stdout.endsWith('\n') ? '' : '\n') : '';
     if (!executed.ok) {
@@ -287,6 +289,7 @@ function stop() {
   // Invalidate the old run before resolving its pending worker request.
   runGeneration++;
   workerTask.cancel();
+  tenantPool.cancel('default');
   setRunning(false);
   status.textContent = 'Cancelled';
   display('Compilation or execution cancelled.', 'neutral');
