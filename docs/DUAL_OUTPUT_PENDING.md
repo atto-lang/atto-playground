@@ -11,3 +11,7 @@ Local Node 22.16: eight test methods, including real MessageChannel FIFO and 7,7
 ## Current-main reconciliation
 
 Main independently added a FIFO turn queue. Preserve its original tests unchanged, export MAX_PENDING_TURNS, ignore out-of-order notifications, and retain extended tests separately. Close remains nonthrowing for compatibility, returning a stable logical cleanup receipt; this is not physical termination evidence. The bounded oracle was executed on the reconciled function in V8 (7,776 histories / 38,880 transitions), plus a cleanup failure control. Fresh Node/browser CI required; not wired to runtime yet.
+
+## Active v2 scheduler integration
+
+The existing synchronous Wasm tenant scheduler now uses a lazy one-slot MessageChannel carrier at the unchanged 64-successful-call boundary. No guest suspension or JS backend enabled. Carrier faults close the tenant and discard remaining mail; queue cleanup failure is reported explicitly. Candidate packaging includes the single required module, not a deployment. Five scenarios executed in V8 with synthetic Wasm/registry dependencies; the corresponding real-Wasm tests require hosted execution.

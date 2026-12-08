@@ -22,6 +22,7 @@ export const PAGES_ASSETS = Object.freeze([
   'src/actor-worker.js',
   'src/actor-abi-version.js',
   'src/tenant-actor-host.js',
+  'src/tenant-turn-queue.mjs',
   'src/wasm-memory-admission.js',
   'src/guest.js',
   'src/worker-task.js',

@@ -12,11 +12,11 @@ export function createTurnQueue({MessageChannelImpl=globalThis.MessageChannel, c
     // Logical settlement must not depend on successful physical port close.
     for(const turn of pending.values())turn.reject(cancelled());
     pending.clear();
-    let failure;
+    let cleanupFailed=false;
     for(const cleanup of [()=>{channel.port1.onmessage=null;},()=>{channel.port1.onmessageerror=null;},()=>channel.port1.close(),()=>channel.port2.close()]){
-      try{cleanup();}catch(error){failure??=error;}
+      try{cleanup();}catch{cleanupFailed=true;}
     }
-    receipt=Object.freeze({cleanupConfirmed:!failure});
+    receipt=Object.freeze({cleanupConfirmed:!cleanupFailed});
     return receipt;
   }
   try {
