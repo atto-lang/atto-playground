@@ -1,7 +1,9 @@
 /** Own one disposable worker at a time and settle every request on cancellation. */
 export function createWorkerTask({ WorkerImpl = globalThis.Worker, setTimer = setTimeout, clearTimer = clearTimeout } = {}) {
   let active = null;
+  let quarantine = null;
   function request(url, payload, timeoutMs, label = 'Execution') {
+    if (quarantine) throw new Error('E_WORKER_TERMINATION: worker task quarantined', { cause: quarantine });
     if (active) throw new Error('A worker request is already active');
     if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) throw new RangeError('Invalid worker deadline');
     return new Promise((resolve, reject) => {
@@ -17,7 +19,11 @@ export function createWorkerTask({ WorkerImpl = globalThis.Worker, setTimer = se
         worker.onmessage = null;
         worker.onerror = null;
         worker.onmessageerror = null;
-        worker.terminate();
+        try { worker.terminate(); }
+        catch (cause) {
+          quarantine = new Error('E_WORKER_TERMINATION: worker termination unconfirmed', { cause });
+          error = quarantine;
+        }
         if (active?.worker === worker) active = null;
         if (error) reject(error); else resolve(result);
       }
@@ -25,8 +31,11 @@ export function createWorkerTask({ WorkerImpl = globalThis.Worker, setTimer = se
       worker.onmessage = event => finish(null, event.data);
       worker.onerror = () => finish(new Error('Worker failed to load or execute'));
       worker.onmessageerror = () => finish(new Error('Worker response could not be decoded'));
-      timer = setTimer(() => finish(new Error(`${label} deadline exceeded`)), timeoutMs);
-      try { worker.postMessage(payload); }
+      try {
+        timer = setTimer(() => finish(new Error(`${label} deadline exceeded`)), timeoutMs);
+        if (settled) { clearTimer(timer); return; }
+        worker.postMessage(payload);
+      }
       catch (error) { finish(error); }
     });
   }
