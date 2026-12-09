@@ -332,3 +332,41 @@ test('successful tenant drain releases aggregate reservations and keeps admissio
   assert.throws(() => host.send(actor, 3n), /mailbox admission closed/);
   host.close();
 });
+
+test('task-turn carrier preserves round robin, cancellation and cleanup for real Wasm instances', async () => {
+  for (const mode of ['normal','cancel','post-failure','message-error','cleanup-failure']) {
+    let port, wake, closes=0, posts=0;
+    class Channel {
+      constructor(){
+        this.port1=port={close(){closes++;if(mode==='cleanup-failure')throw undefined;}};
+        this.port2={postMessage(id){posts++;wake=id;if(mode==='post-failure')throw Error('E_SCHEDULER: post failed');},close(){closes++;}};
+      }
+    }
+    const out={text:'',truncated:false};
+    const host=createTenantActorHost({module:new WebAssembly.Module(actorFixture()),names:['Counter'],out,MessageChannelImpl:Channel});
+    const a=host.spawn(0),b=host.spawn(0);
+    for(let i=0;i<40;i++){host.send(a,1n);host.send(b,1n);}
+    const drain=host.drain();
+    assert.equal(posts,1,mode);
+    assert.equal(host.stats.pendingMessages,16,mode);
+    assert.equal(out.text,Array.from({length:32},(_,i)=>String(i+1).repeat(2)).join(''),mode);
+    if(mode==='cancel'){
+      host.close();assert.equal(await drain,'E_ACTOR: tenant closed');
+    }else if(mode==='post-failure'){
+      await assert.rejects(drain,/post failed/);
+    }else if(mode==='message-error'){
+      port.onmessageerror();await assert.rejects(drain,/E_TASK_CANCELLED/);
+    }else{
+      port.onmessage({data:wake});
+      if(mode==='cleanup-failure')await assert.rejects(drain,/cleanup unconfirmed/);
+      else assert.equal(await drain,null);
+    }
+    const delivered=mode==='normal'||mode==='cleanup-failure';
+    assert.equal(host.stats.pendingMessages,0,mode);
+    assert.equal(host.stats.droppedMessages,delivered?0:16,mode);
+    assert.equal(out.text,Array.from({length:delivered?40:32},(_,i)=>String(i+1).repeat(2)).join(''),mode);
+    assert.equal(closes,2,mode);
+    host.close();assert.equal(host.memoryBytes,0,mode);
+    assert.equal(closes,2,mode);
+  }
+});
