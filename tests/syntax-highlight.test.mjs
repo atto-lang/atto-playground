@@ -36,3 +36,193 @@ test('four suspension spellings are highlighted with exact source preservation',
   for(const id of ['suspension','susp2','suspπ','πsusp','suspends变量','▽'])
     assert.equal(tokenizeAtto(id).some(t=>t.kind==='keyword'),false,id);
 });
+
+// State syntax highlighting is cosmetic, not compiler admission.
+test('actor state and existing effect keywords preserve source and lexical boundaries', () => {
+  for (const {source, keyword, count} of [
+  {
+    "source": "state",
+    "keyword": "state",
+    "count": 1
+  },
+  {
+    "source": "// state",
+    "keyword": "state",
+    "count": 0
+  },
+  {
+    "source": "/* state */",
+    "keyword": "state",
+    "count": 0
+  },
+  {
+    "source": "\"state\"",
+    "keyword": "state",
+    "count": 0
+  },
+  {
+    "source": "critical-read",
+    "keyword": "critical-read",
+    "count": 1
+  },
+  {
+    "source": "// critical-read",
+    "keyword": "critical-read",
+    "count": 0
+  },
+  {
+    "source": "/* critical-read */",
+    "keyword": "critical-read",
+    "count": 0
+  },
+  {
+    "source": "\"critical-read\"",
+    "keyword": "critical-read",
+    "count": 0
+  },
+  {
+    "source": "critical-write",
+    "keyword": "critical-write",
+    "count": 1
+  },
+  {
+    "source": "// critical-write",
+    "keyword": "critical-write",
+    "count": 0
+  },
+  {
+    "source": "/* critical-write */",
+    "keyword": "critical-write",
+    "count": 0
+  },
+  {
+    "source": "\"critical-write\"",
+    "keyword": "critical-write",
+    "count": 0
+  },
+  {
+    "source": "suspends",
+    "keyword": "suspends",
+    "count": 1
+  },
+  {
+    "source": "// suspends",
+    "keyword": "suspends",
+    "count": 0
+  },
+  {
+    "source": "/* suspends */",
+    "keyword": "suspends",
+    "count": 0
+  },
+  {
+    "source": "\"suspends\"",
+    "keyword": "suspends",
+    "count": 0
+  },
+  {
+    "source": "susp",
+    "keyword": "susp",
+    "count": 1
+  },
+  {
+    "source": "// susp",
+    "keyword": "susp",
+    "count": 0
+  },
+  {
+    "source": "/* susp */",
+    "keyword": "susp",
+    "count": 0
+  },
+  {
+    "source": "\"susp\"",
+    "keyword": "susp",
+    "count": 0
+  },
+  {
+    "source": "⧖",
+    "keyword": "⧖",
+    "count": 1
+  },
+  {
+    "source": "// ⧖",
+    "keyword": "⧖",
+    "count": 0
+  },
+  {
+    "source": "/* ⧖ */",
+    "keyword": "⧖",
+    "count": 0
+  },
+  {
+    "source": "\"⧖\"",
+    "keyword": "⧖",
+    "count": 0
+  },
+  {
+    "source": "∂",
+    "keyword": "∂",
+    "count": 1
+  },
+  {
+    "source": "// ∂",
+    "keyword": "∂",
+    "count": 0
+  },
+  {
+    "source": "/* ∂ */",
+    "keyword": "∂",
+    "count": 0
+  },
+  {
+    "source": "\"∂\"",
+    "keyword": "∂",
+    "count": 0
+  },
+  {
+    "source": "stateful",
+    "keyword": "state",
+    "count": 0
+  },
+  {
+    "source": "state2",
+    "keyword": "state",
+    "count": 0
+  },
+  {
+    "source": "state_",
+    "keyword": "state",
+    "count": 0
+  },
+  {
+    "source": "stateπ",
+    "keyword": "state",
+    "count": 0
+  },
+  {
+    "source": "πstate",
+    "keyword": "state",
+    "count": 0
+  },
+  {
+    "source": "state变量",
+    "keyword": "state",
+    "count": 0
+  },
+  {
+    "source": "staté",
+    "keyword": "state",
+    "count": 0
+  },
+  {
+    "source": "state { let int n = 0; }\r\nstate",
+    "keyword": "state",
+    "count": 2
+  }
+]) {
+    const tokens=tokenizeAtto(source);
+    assert.equal(tokens.map(t=>t.text).join(''),source);
+    assert.equal(tokens.filter(t=>t.text===keyword&&t.kind==='keyword').length,count,source);
+  }
+});
