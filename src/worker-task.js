@@ -1,11 +1,13 @@
 /** Own one disposable worker at a time and settle every request on cancellation. */
-export function createWorkerTask({ WorkerImpl = globalThis.Worker, setTimer = setTimeout, clearTimer = clearTimeout } = {}) {
+export function createWorkerTask({ WorkerImpl = globalThis.Worker, setTimer = setTimeout, clearTimer = clearTimeout, now = () => performance.now() } = {}) {
   let active = null;
   let quarantine = null;
   function request(url, payload, timeoutMs, label = 'Execution') {
     if (quarantine) throw new Error('E_WORKER_TERMINATION: worker task quarantined', { cause: quarantine });
     if (active) throw new Error('A worker request is already active');
-    if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) throw new RangeError('Invalid worker deadline');
+    if (!Number.isFinite(timeoutMs) || timeoutMs <= 0 || timeoutMs > 0x7fffffff) throw new RangeError('Invalid worker deadline');
+    const deadline = now() + timeoutMs;
+    const timeoutError = () => new Error(`${label} deadline exceeded`);
     return new Promise((resolve, reject) => {
       let worker;
       try { worker = new WorkerImpl(url, { type: 'module' }); }
@@ -40,10 +42,16 @@ export function createWorkerTask({ WorkerImpl = globalThis.Worker, setTimer = se
       }
       active = { worker, cancel: () => finish(new Error('Operation cancelled')) };
       try {
-        worker.onmessage = event => finish(null, event.data);
+        worker.onmessage = event => {
+          if (settled) return;
+          try { if (now() >= deadline) finish(timeoutError()); else finish(null, event.data); }
+          catch (error) { finish(error ?? new Error('Worker clock failed')); }
+        };
         worker.onerror = () => finish(new Error('Worker failed to load or execute'));
         worker.onmessageerror = () => finish(new Error('Worker response could not be decoded'));
-        timer = setTimer(() => finish(new Error(`${label} deadline exceeded`)), timeoutMs);
+        const remaining = deadline - now();
+        if (remaining <= 0) { finish(timeoutError()); return; }
+        timer = setTimer(() => finish(timeoutError()), Math.ceil(remaining));
         timerArmed = true;
         if (settled) {
           // Synchronous injected timer may finish before returning its handle.
@@ -51,6 +59,7 @@ export function createWorkerTask({ WorkerImpl = globalThis.Worker, setTimer = se
           try { clearTimer(timer); } catch { /* stale callback is harmless */ }
           return;
         }
+        if (now() >= deadline) { finish(timeoutError()); return; }
         worker.postMessage(payload);
       }
       catch (error) { finish(error ?? new Error('Worker setup failed')); }
