@@ -15,6 +15,7 @@ import { createLocalActorGroups, createLocalPubSub } from './local-actor-groups.
 import { createLocalActorJobRouter } from './local-actor-job-router.js';
 import { appendCapped, describePanic, guestImports } from './guest.js';
 import { MAX_ACTORS, MAX_MAILBOX } from './actor-host.js';
+import { createTurnQueue } from './tenant-turn-queue.mjs';
 
 const I64_MIN = -(1n << 63n);
 const I64_MAX = (1n << 63n) - 1n;
@@ -23,7 +24,7 @@ const MAX_MEMORY_BYTES = 1 << 20;
 export const MAX_TOTAL_PENDING_MESSAGES = 20_000;
 const YIELD_EVERY = 64;
 
-export function createTenantActorHost({ module, names, out }) {
+export function createTenantActorHost({ module, names, out, MessageChannelImpl=globalThis.MessageChannel }) {
   if (!(module instanceof WebAssembly.Module)) throw new TypeError('compiled Wasm module required');
   if (!Array.isArray(names) || !names.length) throw new Error('actor table required');
   if (!out || typeof out.text !== 'string') throw new TypeError('stdout accumulator required');
@@ -32,6 +33,7 @@ export function createTenantActorHost({ module, names, out }) {
   let fault = null;
   let closed = false;
   let draining = false;
+  let turnQueue = null;
   let admissionClosed = false;
   let pendingMessages = 0, droppedMessages = 0;
 
@@ -179,21 +181,34 @@ export function createTenantActorHost({ module, names, out }) {
             continue;
           }
           if (++steps % YIELD_EVERY === 0) {
-            await new Promise(resolve => setTimeout(resolve, 0));
+            turnQueue ??= createTurnQueue({MessageChannelImpl, capacity:1});
+            await turnQueue.yieldTurn();
             if (closed) return 'E_ACTOR: tenant closed';
           }
         }
         if (!progressed) break;
       }
       return fault;
+    } catch (error) {
+      if (closed) return 'E_ACTOR: tenant closed';
+      // A carrier failure is tenant-wide, not an actor-local guest trap.
+      close();
+      throw error;
     } finally {
+      const receipt = turnQueue?.close();
+      turnQueue = null;
       draining = false;
+      if (receipt?.cleanupConfirmed === false) {
+        close();
+        throw Error('E_SCHEDULER: port cleanup unconfirmed');
+      }
     }
   }
 
   function close() {
     if (closed) return;
     closed = true;
+    turnQueue?.close();
     jobs.close();
     groups.close();
     registry.close();

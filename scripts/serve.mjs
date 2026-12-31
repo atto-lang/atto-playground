@@ -10,7 +10,7 @@ const defaultRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const allowed = new Set(PAGES_ASSETS);
 const mime = Object.freeze({
   '.html': 'text/html; charset=utf-8',
-  '.js': 'text/javascript; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
   '.json': 'application/json; charset=utf-8',
   '.wasm': 'application/wasm',

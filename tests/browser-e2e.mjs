@@ -9,7 +9,7 @@ import { join, resolve, sep, extname } from 'node:path';
 import { tmpdir } from 'node:os';
 
 const root = process.env.ATTO_STATIC_ROOT ? resolve(process.env.ATTO_STATIC_ROOT) : resolve(new URL('..', import.meta.url).pathname);
-const mime = { '.html':'text/html', '.css':'text/css', '.js':'text/javascript', '.wasm':'application/wasm', '.md':'text/plain' };
+const mime = { '.html':'text/html', '.css':'text/css', '.js':'text/javascript', '.mjs': 'text/javascript; charset=utf-8', '.wasm':'application/wasm', '.md':'text/plain' };
 const requests = [];
 const server = createServer(async (req, res) => {
   requests.push({method:req.method, url:req.url});

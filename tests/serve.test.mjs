@@ -15,6 +15,8 @@ test('Atto-only local server restricts paths, methods and MIME', async t => {
   await writeFile(join(root,'index.html'), '<h1>AttoLang</h1>');
   await writeFile(join(root,'public/atto_compiler.wasm'), Buffer.from([0,97,115,109,1,0,0,0]));
   await writeFile(join(root,'tests/secret.mjs'),'secret');
+  await writeFile(join(root,'src/tenant-turn-queue.mjs'),'export const fixture = 1;');
+  await writeFile(join(root,'src/unlisted.mjs'),'export const forbidden = 1;');
   await symlink(join(root, 'tests/secret.mjs'), join(root,'src/app.js'));
   await new Promise(resolve => srv.listen(0,'127.0.0.1',resolve));
   const origin = 'http://127.0.0.1:' + srv.address().port;
@@ -27,6 +29,14 @@ test('Atto-only local server restricts paths, methods and MIME', async t => {
   assert.equal(wasm.status,200);
   assert.equal(wasm.headers.get('content-type'),'application/wasm');
   assert.equal((await wasm.arrayBuffer()).byteLength,8);
+  for (const method of ['GET','HEAD']) {
+    const module = await fetch(origin+'/src/tenant-turn-queue.mjs',{method});
+    assert.equal(module.status,200);
+    assert.equal(module.headers.get('content-type'),'text/javascript; charset=utf-8');
+    assert.equal(module.headers.get('x-content-type-options'),'nosniff');
+    assert.equal(await module.text(),method==='GET'?'export const fixture = 1;':'');
+  }
+  assert.notEqual((await fetch(origin+'/src/unlisted.mjs')).status,200);
   assert.equal((await fetch(origin+'/index.html',{method:'HEAD'})).status,200);
   assert.equal((await fetch(origin+'/index.html',{method:'POST'})).status,405);
   for (const path of ['/tests/secret.mjs','/package.json','/.github/workflows/ci.yml',
