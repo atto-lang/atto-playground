@@ -1,0 +1,16 @@
+// SYNTAX PREVIEW — requires the bare named call compiler branch.
+// Try each return line separately. All four forms return 443.
+// This example compares values locally and makes no network request.
+fnc connect(string host, int port): int {
+    if (host == "api.com") { return port; }
+    return 0;
+}
+
+pub fnc main(): int {
+    val host = "api.com";
+    val port = 443;
+    // return connect host: "api.com" port: 443
+    // return connect host="api.com" port=443
+    // return connect :host port: 443
+    return connect :host :port
+}

@@ -17,7 +17,7 @@ test('dropdown, catalog and release allowlist agree on every example', async () 
   }
   assert.ok(PAGES_ASSETS.includes('src/example-catalog.js'));
   assert.equal(EXECUTABLE_EXAMPLES.length, 12);
-  assert.equal(PREVIEW_EXAMPLES.length, 17);
+  assert.equal(PREVIEW_EXAMPLES.length, 18);
   for (const id of PREVIEW_EXAMPLES) {
     assert.ok(isPreviewExample(id));
     assert.match(html, new RegExp('<option value="' + id + '">[^<]*\\(preview\\)</option>'));
