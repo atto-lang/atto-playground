@@ -59,6 +59,7 @@ export const PAGES_ASSETS = Object.freeze([
   'examples/rx-interop.atto',
   'examples/rx-observable.atto',
   'examples/strings.atto',
+  'examples/preview/named-calls.atto',
   'examples/preview/boolean-operators.atto',
   'examples/preview/generators.atto',
   'examples/preview/async-iterators.atto',
